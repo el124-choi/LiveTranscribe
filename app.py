@@ -19,7 +19,16 @@ from flask import Flask, render_template, request, jsonify
 
 import numpy as np
 import pyaudio
-import whisper
+
+try:
+    # faster-whisper (CTranslate2) is much faster than openai-whisper on CPU
+    from faster_whisper import WhisperModel  # type: ignore
+
+    _WHISPER_BACKEND = "faster-whisper"
+except Exception:  # pragma: no cover - fallback if faster-whisper missing
+    import whisper  # type: ignore
+
+    _WHISPER_BACKEND = "whisper"
 
 from database import (
     add_subtitle,
@@ -42,7 +51,7 @@ CHUNK = 1024
 RATE = 16000
 FORMAT = pyaudio.paInt16
 CHANNELS = 1
-TRANSCRIPTION_INTERVAL = 3.0  # seconds of audio per transcription pass
+TRANSCRIPTION_INTERVAL = 1.0  # seconds of audio per transcription pass (lower = lower latency)
 
 # --------------------------------------------------------------------------- #
 # Shared state
@@ -50,6 +59,9 @@ TRANSCRIPTION_INTERVAL = 3.0  # seconds of audio per transcription pass
 whisper_model = None
 audio_buffer = bytearray()
 buffer_lock = threading.Lock()
+
+# Whisper configuration
+WHISPER_MODEL_SIZE = "base.en"  # use "tiny.en" for lower latency / lower accuracy
 
 is_running = False
 stop_event: threading.Event | None = None
@@ -63,9 +75,25 @@ recorder_thread: threading.Thread | None = None
 def _load_whisper() -> None:
     global whisper_model
     if whisper_model is None:
-        logger.info("Loading Whisper model (base.en) ...")
-        whisper_model = whisper.load_model("base.en")
+        logger.info("Loading Whisper model (%s, backend=%s) ...", WHISPER_MODEL_SIZE, _WHISPER_BACKEND)
+        if _WHISPER_BACKEND == "faster-whisper":
+            # int8 compute type = faster CPU inference with minimal accuracy loss
+            whisper_model = WhisperModel(WHISPER_MODEL_SIZE, compute_type="int8")
+        else:
+            whisper_model = whisper.load_model(WHISPER_MODEL_SIZE)
         logger.info("Whisper model loaded.")
+
+
+def _transcribe_audio(audio_np: np.ndarray) -> str:
+    """Transcribe audio and return the text. Backend-agnostic."""
+    if _WHISPER_BACKEND == "faster-whisper":
+        segments, _info = whisper_model.transcribe(
+            audio_np, beam_size=1, vad_filter=True
+        )
+        return "".join(segment.text for segment in segments).strip()
+
+    transcription = whisper_model.transcribe(audio_np, fp16=False, beam_size=1)
+    return transcription["text"].strip()
 
 
 def _record_audio() -> None:
@@ -119,10 +147,7 @@ def _transcription_worker() -> None:
                 continue
 
             try:
-                transcription = whisper_model.transcribe(
-                    audio_np, fp16=False, beam_size=1
-                )
-                text = transcription["text"].strip()
+                text = _transcribe_audio(audio_np)
             except Exception as exc:  # pragma: no cover - runtime audio issues
                 logger.error("Transcription error: %s", exc)
                 continue

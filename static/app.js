@@ -196,9 +196,9 @@
   loadStatus();
   pollTranscriptions().then(() => setCounts(totalCount));
 
-  // Live polling loop.
+  // Live polling loop. 500ms keeps UI latency low without hammering the server.
   setInterval(() => {
     loadStatus();
     pollTranscriptions();
-  }, 1500);
+  }, 500);
 })();
