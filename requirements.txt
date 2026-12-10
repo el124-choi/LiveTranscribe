@@ -1,0 +1,10 @@
+# Core runtime
+flask>=3.0
+openai-whisper>=20250625
+pyaudio>=0.2.14
+numpy>=1.26
+
+# Local lightweight semantic analysis model.
+# Installed optionally: provides semantic similarity beyond keyword matching.
+# The app falls back to keyword-based analysis if this is unavailable.
+sentence-transformers>=2.2.0

@@ -1,0 +1,21 @@
+# Byte-compiled / cached
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+
+# Local runtime data (SQLite DB) - not committed
+transcriptions.db
+transcriptions.db-wal
+transcriptions.db-shm
+
+# Environment / secrets
+.env
+.venv/
+venv/
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
