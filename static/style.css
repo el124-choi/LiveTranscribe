@@ -113,7 +113,6 @@ html, body {
 }
 
 .live-panel { flex: 1 1 0; min-width: 0; }
-.archive-panel { width: 340px; flex-shrink: 0; }
 
 .panel-header {
   display: flex;
@@ -130,6 +129,12 @@ html, body {
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
+}
+
+.session-note {
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-style: italic;
 }
 
 .badge {
@@ -260,8 +265,66 @@ html, body {
 }
 .footer code { background: #f3f4f6; padding: 1px 6px; border-radius: 4px; }
 
+/* --- Previous sessions modal (smaller window) --- */
+.modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+  padding: 24px;
+}
+.modal[open] { display: flex; }
+
+.modal-content {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  width: 100%;
+  max-width: 640px;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.modal-close {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  background: transparent;
+  border: none;
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
+  color: var(--muted);
+  padding: 4px;
+  border-radius: 6px;
+}
+.modal-close:hover { background: #f3f4f6; color: var(--text); }
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+  background: #f8fafc;
+}
+.modal-header h2 { margin: 0; font-size: 1.1rem; font-weight: 600; }
+
+.session-view {
+  padding: 16px 18px;
+  overflow-y: auto;
+}
+.session-view.hidden { display: none; }
+.session-view h3 { margin: 0 0 10px 0; font-size: 1rem; font-weight: 600; }
+
 @media (max-width: 760px) {
   .container { flex-direction: column; padding: 12px; }
-  .archive-panel { width: 100%; }
   .controls { margin-left: 0; }
+  .modal-content { max-height: 90vh; margin: 0 12px; }
 }
