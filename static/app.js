@@ -5,7 +5,7 @@
   const BTN_START = document.getElementById("btn-start");
   const BTN_STOP = document.getElementById("btn-stop");
   const BTN_PREV = document.getElementById("btn-prev");
-  const LIVE_LIST = document.getElementById("transcript-list");
+  const LIVE_BOX = document.getElementById("transcript-box");
   const LIVE_COUNT = document.getElementById("live-count");
   const SESSION_NOTE = document.getElementById("session-note");
 
@@ -15,7 +15,7 @@
   const SESSION_LIST = document.getElementById("session-list");
   const SESSION_VIEW = document.getElementById("session-view");
   const SESSION_VIEW_TITLE = document.getElementById("session-view-title");
-  const SESSION_SUBTITLES = document.getElementById("session-subtitles");
+  const SESSION_SUBTITLES_BOX = document.getElementById("session-subtitles-box");
   const CLOSE_SESSION_VIEW = document.getElementById("close-session-view");
   const PREV_COUNT = document.getElementById("prev-count");
 
@@ -43,74 +43,38 @@
   function formatTime(iso) {
     if (!iso) return "";
     const d = new Date(iso);
-    return d.toLocaleString(undefined, {
-      month: "short", day: "numeric",
-      hour: "2-digit", minute: "2-digit",
-    });
+    return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   }
 
-  function createCard(row, isLive) {
-    const card = document.createElement("div");
-    card.className = "card" + (isLive ? " new" : "");
-    card.dataset.id = row.id;
-
-    const deleteHtml = isLive
-      ? `<button class="btn-delete" aria-label="Delete subtitle" type="button">&#10006;</button>`
-      : "";
-
-    card.innerHTML = `
-      ${deleteHtml}
-      <div class="card-meta">
-        <span class="card-time">${formatTime(row.created_at)}</span>
-        <span class="card-id">#${row.id}</span>
+  function chunkHtml(row) {
+    return `
+      <div class="transcript-chunk">
+        <div class="chunk-time">${formatTime(row.created_at)}</div>
+        <p class="chunk-text">${row.highlighted_html}</p>
       </div>
-      <p class="card-text">${row.highlighted_html}</p>
     `;
-
-    const btnDel = card.querySelector(".btn-delete");
-    if (btnDel) {
-      btnDel.addEventListener("click", () => {
-        if (isLive) {
-          card.style.opacity = "0";
-          card.style.transform = "translateY(-6px)";
-          setTimeout(() => card.remove(), 200);
-          if (!LIVE_LIST.children.length) {
-            LIVE_LIST.insertAdjacentHTML(
-              "beforeend",
-              '<div class="empty">Press Start to see live subtitles here.</div>'
-            );
-          }
-        }
-      });
-    }
-
-    setTimeout(() => card.classList.remove("new"), 400);
-    return card;
   }
 
-  function prependLiveCard(row) {
-    const empty = LIVE_LIST.querySelector(".empty");
-    if (empty) empty.remove();
-    LIVE_LIST.prepend(createCard(row, true));
-  }
-
-  function renderLiveList(subtitles) {
-    // Full replace is simplest; subtitles arrive newest-first from polling
-    // but we want oldest-first in the list, so reverse before rendering.
-    LIVE_LIST.innerHTML = "";
-    const ordered = [...subtitles].reverse();
-    ordered.forEach((row) => {
-      LIVE_LIST.appendChild(createCard(row, true));
-    });
+  function renderLiveBox(subtitles) {
+    // Oldest first; append each chunk into the single live box
+    const ordered = [...subtitles];
+    LIVE_BOX.innerHTML = ordered.map(chunkHtml).join("");
     lastLiveId = subtitles.length ? subtitles[subtitles.length - 1].id : null;
     LIVE_COUNT.textContent = subtitles.length;
+    scrollToBottom(LIVE_BOX);
   }
 
-  function appendLiveCard(row) {
-    const empty = LIVE_LIST.querySelector(".empty");
+  function appendLiveChunk(row) {
+    const empty = LIVE_BOX.querySelector(".empty");
     if (empty) empty.remove();
-    LIVE_LIST.appendChild(createCard(row, true));
+    LIVE_BOX.insertAdjacentHTML("beforeend", chunkHtml(row));
+    lastLiveId = row.id;
     LIVE_COUNT.textContent = parseInt(LIVE_COUNT.textContent || "0", 10) + 1;
+    scrollToBottom(LIVE_BOX);
+  }
+
+  function scrollToBottom(el) {
+    el.scrollTop = el.scrollHeight;
   }
 
   // ------------------------------------------------------------------ #
@@ -133,7 +97,7 @@
         // Stream new live subtitles as they arrive
         const subs = data.subtitles || [];
         if (subs.length && lastLiveId !== subs[subs.length - 1]?.id) {
-          renderLiveList(subs);
+          renderLiveBox(subs);
         }
       }
     } catch (err) {
@@ -181,16 +145,17 @@
       const data = await fetchJson(`/api/sessions/${sessionId}/subtitles`);
       const subs = data.subtitles || [];
       SESSION_VIEW_TITLE.textContent = `Session #${sessionId} — started ${formatTime(startedAt)}`;
-      SESSION_SUBTITLES.innerHTML = "";
+      SESSION_SUBTITLES_BOX.innerHTML = "";
       if (!subs.length) {
-        SESSION_SUBTITLES.insertAdjacentHTML(
+        SESSION_SUBTITLES_BOX.insertAdjacentHTML(
           "beforeend",
           '<div class="empty">No subtitles in this session.</div>'
         );
       } else {
-        subs.forEach((row) => {
-          SESSION_SUBTITLES.appendChild(createCard(row, false));
-        });
+        SESSION_SUBTITLES_BOX.insertAdjacentHTML(
+          "beforeend",
+          subs.map(chunkHtml).join("")
+        );
       }
       SESSION_LIST.classList.add("hidden");
       SESSION_VIEW.classList.remove("hidden");
