@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LiveTranscribe — Semantic Live Subtitles</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="header">
+    <div class="header-inner">
+      <h1>LiveTranscribe</h1>
+      <p class="subtitle">Live subtitles with local semantic highlighting</p>
+    </div>
+
+    <div class="toolbar">
+      <div class="status" id="status">
+        <span class="status-dot" id="status-dot"></span>
+        <span id="status-text">Stopped</span>
+      </div>
+      <div class="controls">
+        <button id="btn-start" class="btn btn-primary">Start transcription</button>
+        <button id="btn-stop" class="btn btn-danger" disabled>Stop</button>
+        <button id="btn-clear" class="btn btn-outline">Clear all subtitles</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="panel live-panel">
+      <header class="panel-header">
+        <h2>Live transcriptions</h2>
+        <span class="badge" id="live-count">0</span>
+      </header>
+      <div class="transcript-list" id="transcript-list">
+        <div class="empty">Start transcription to see live subtitles here.</div>
+      </div>
+    </section>
+
+    <section class="panel archive-panel">
+      <header class="panel-header">
+        <h2>Saved subtitles</h2>
+        <span class="badge" id="archive-count">0</span>
+      </header>
+      <div class="transcript-list" id="archive-list">
+        <div class="empty">No saved subtitles yet.</div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>
+      Colours: <span class="chip semantic-negative">red = negative</span>
+      <span class="chip semantic-neutral">grey = neutral</span>
+      <span class="chip semantic-positive">green = positive</span>
+    </p>
+    <p>Data is stored locally in <code>transcriptions.db</code> (SQLite). Use the
+    delete button on any subtitle to remove it.</p>
+  </footer>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
