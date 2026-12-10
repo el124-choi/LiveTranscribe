@@ -5,7 +5,7 @@ Live transcription program with semantic analysis for the University of Sheffiel
 ## Features
 
 * **Live transcription** of microphone audio using Whisper (`base.en`), running in a background thread.
-* **Local semantic analysis** that highlights every word:
+* **Local, phrase-aware semantic analysis** that highlights transcript words:
   * 🔴 **red** — negative semantics (errors, problems, urgencies, apologies)
   * ⚪ **grey** — neutral semantics (fillers, hesitations, uncertainty)
   * 🟢 **green** — positive semantics (confirmations, agreements, positives)
@@ -15,7 +15,7 @@ Live transcription program with semantic analysis for the University of Sheffiel
 
 ## Semantic model
 
-A lightweight local model (`sentence-transformers all-MiniLM-L6-v2`) is used for semantic similarity when available. If it cannot be installed or there is no network access, the app falls back to a keyword-based analyser so it keeps working offline.
+A lightweight local model (`sentence-transformers all-MiniLM-L6-v2`) compares short two-to-four-word phrases against semantic prototypes when available. This provides context for ambiguous words (for example, “right now” versus “that is right”). If it cannot be installed or there is no network access, the app falls back to exact phrase and keyword rules so it keeps working offline.
 
 ## Requirements
 

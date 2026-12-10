@@ -27,7 +27,7 @@
   function setStatus(running) {
     if (running) {
       STATUS_DOT.className = "status-dot running";
-      STATUS_TEXT.textContent = "Transcribing (live, unsaved)";
+      STATUS_TEXT.textContent = "Transcribing live";
       BTN_START.disabled = true;
       BTN_STOP.disabled = false;
       SESSION_NOTE.textContent = "Recording — subtitles stream live and are held in memory.";
@@ -36,7 +36,7 @@
       STATUS_TEXT.textContent = "Stopped";
       BTN_START.disabled = false;
       BTN_STOP.disabled = true;
-      SESSION_NOTE.textContent = "Subtitles are saved to the database only when you press Stop.";
+      SESSION_NOTE.textContent = "Saved locally when you choose Stop & save.";
     }
   }
 
@@ -61,6 +61,7 @@
     LIVE_BOX.innerHTML = ordered.map(chunkHtml).join("");
     lastLiveId = subtitles.length ? subtitles[subtitles.length - 1].id : null;
     LIVE_COUNT.textContent = subtitles.length;
+    LIVE_COUNT.setAttribute("aria-label", `${subtitles.length} transcript entries`);
     scrollToBottom(LIVE_BOX);
   }
 
@@ -70,6 +71,7 @@
     LIVE_BOX.insertAdjacentHTML("beforeend", chunkHtml(row));
     lastLiveId = row.id;
     LIVE_COUNT.textContent = parseInt(LIVE_COUNT.textContent || "0", 10) + 1;
+    LIVE_COUNT.setAttribute("aria-label", `${LIVE_COUNT.textContent} transcript entries`);
     scrollToBottom(LIVE_BOX);
   }
 
@@ -118,7 +120,7 @@
       if (!sessions.length) {
         SESSION_LIST.insertAdjacentHTML(
           "beforeend",
-          '<div class="empty">No previous sessions yet.</div>'
+          '<div class="empty-state compact"><p>No saved sessions yet.</p></div>'
         );
         return;
       }
@@ -153,7 +155,7 @@
       if (!subs.length) {
         SESSION_SUBTITLES_BOX.insertAdjacentHTML(
           "beforeend",
-          '<div class="empty">No subtitles in this session.</div>'
+          '<div class="empty-state compact"><p>No subtitles in this session.</p></div>'
         );
       } else {
         SESSION_SUBTITLES_BOX.insertAdjacentHTML(
@@ -171,7 +173,18 @@
 
   async function startTranscription() {
     try {
-      await fetchJson("/api/session/start", { method: "POST" });
+      const data = await fetchJson("/api/session/start", { method: "POST" });
+      if (data.started) {
+        lastLiveId = null;
+        LIVE_COUNT.textContent = "0";
+        LIVE_COUNT.setAttribute("aria-label", "0 transcript entries");
+        LIVE_BOX.innerHTML = `
+          <div class="empty-state">
+            <span class="empty-icon" aria-hidden="true">⌁</span>
+            <p>Listening for speech</p>
+            <span>Your subtitles will appear here.</span>
+          </div>`;
+      }
       loadStatus();
     } catch (err) {
       console.error("start failed", err);
@@ -200,6 +213,8 @@
   BTN_STOP.addEventListener("click", stopTranscription);
 
   BTN_PREV.addEventListener("click", () => {
+    SESSION_VIEW.classList.add("hidden");
+    SESSION_LIST.classList.remove("hidden");
     loadPreviousSessions();
     MODAL.showModal();
   });

@@ -53,7 +53,7 @@ RATE = 16000
 FORMAT = pyaudio.paInt16
 CHANNELS = 1
 TRANSCRIPTION_INTERVAL = 1.0  # seconds of audio per transcription pass
-WHISPER_MODEL_SIZE = "base.en"  # use "tiny.en" / "distil-large-v3" for speed/accuracy trade-off
+WHISPER_MODEL_SIZE = "tiny.en"  # use "tiny.en" / "distil-large-v3" for speed/accuracy trade-off
 
 # --------------------------------------------------------------------------- #
 # Shared state

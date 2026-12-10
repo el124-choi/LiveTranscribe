@@ -3,70 +3,67 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LiveTranscribe — Semantic Live Subtitles</title>
+  <meta name="theme-color" content="#2563eb">
+  <title>LiveTranscribe — Live subtitles</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-  <header class="header">
-    <div class="header-inner">
-      <h1>LiveTranscribe</h1>
-      <p class="subtitle">Live subtitles with local semantic highlighting</p>
-    </div>
-
-    <div class="toolbar">
-      <div class="status" id="status">
-        <span class="status-dot" id="status-dot"></span>
-        <span id="status-text">Stopped</span>
-      </div>
-      <div class="controls">
+  <header class="site-header">
+    <div class="header-content">
+      <a class="brand" href="/" aria-label="LiveTranscribe home">
+        <span class="brand-mark" aria-hidden="true">LT</span>
+        <span><strong>LiveTranscribe</strong><span class="brand-tagline">Local, live subtitles</span></span>
+      </a>
+      <div class="header-actions">
+        <button id="btn-prev" class="btn btn-secondary">Session history</button>
         <button id="btn-start" class="btn btn-primary">Start transcription</button>
-        <button id="btn-stop" class="btn btn-danger" disabled>Stop</button>
-        <button id="btn-prev" class="btn btn-outline">Previous sessions</button>
+        <button id="btn-stop" class="btn btn-stop" disabled>Stop &amp; save</button>
       </div>
     </div>
   </header>
-
-  <main class="container">
-    <section class="panel live-panel">
-      <header class="panel-header">
-        <h2>Live session <span class="badge" id="live-count">0</span></h2>
-        <span class="session-note" id="session-note">Not started — subtitles are held in memory until you press Stop</span>
-      </header>
-      <div class="transcript-box" id="transcript-box">
-        <div class="empty">Press Start to see live subtitles here.</div>
+  <main class="page-shell">
+    <section class="intro" aria-labelledby="page-title">
+      <div>
+        <p class="eyebrow">Live captioning</p>
+        <h1 id="page-title">Keep up with every conversation.</h1>
+        <p class="intro-copy">Start a session to turn microphone audio into live, locally processed subtitles.</p>
+      </div>
+      <div class="status-card" id="status" role="status" aria-live="polite">
+        <span class="status-dot" id="status-dot" aria-hidden="true"></span>
+        <span><span class="status-label">Session status</span><strong id="status-text">Stopped</strong></span>
       </div>
     </section>
-  </main>
-
-  <!-- Previous sessions modal (smaller window) -->
-  <dialog id="prev-modal" class="modal">
-    <div class="modal-content">
-      <button class="modal-close" id="modal-close">&times;</button>
-      <header class="modal-header">
-        <h2>Previous sessions</h2>
-        <span class="badge" id="prev-count">0</span>
+    <section class="transcript-panel" aria-labelledby="live-heading">
+      <header class="panel-header">
+        <div>
+          <div class="heading-row"><h2 id="live-heading">Live transcript</h2><span class="badge" id="live-count" aria-label="0 transcript entries">0</span></div>
+          <p class="session-note" id="session-note">Start a session to see subtitles here.</p>
+        </div>
+        <span class="live-indicator" aria-hidden="true"><span></span> Live</span>
       </header>
-      <div class="transcript-list" id="session-list">
-        <div class="empty">No previous sessions yet.</div>
+      <div class="transcript-box" id="transcript-box" aria-live="polite" aria-relevant="additions text">
+        <div class="empty-state"><span class="empty-icon" aria-hidden="true">⌁</span><p>Waiting for a live session</p><span>Press “Start transcription” and speak into your microphone.</span></div>
       </div>
+    </section>
+    <aside class="semantic-key" aria-label="Semantic highlighting guide">
+      <div><h2>Highlighting guide</h2><p>Words are classified locally as the transcript arrives.</p></div>
+      <div class="legend"><span class="legend-item negative"><i></i>Negative or urgent</span><span class="legend-item neutral"><i></i>Neutral or uncertain</span><span class="legend-item positive"><i></i>Positive or confirmed</span></div>
+      <p class="privacy-note"><span aria-hidden="true">⌁</span> Saved only when you stop the session.</p>
+    </aside>
+  </main>
+  <dialog id="prev-modal" class="modal" aria-labelledby="history-title">
+    <div class="modal-content">
+      <header class="modal-header">
+        <div><p class="eyebrow">Saved transcripts</p><h2 id="history-title">Session history <span class="badge" id="prev-count">0</span></h2></div>
+        <button class="icon-button" id="modal-close" aria-label="Close session history">×</button>
+      </header>
+      <div class="transcript-list" id="session-list"><div class="empty-state compact"><p>No saved sessions yet.</p></div></div>
       <div id="session-view" class="session-view hidden">
-        <h3 id="session-view-title">Session</h3>
-        <div class="transcript-box" id="session-subtitles-box"></div>
-        <button class="btn btn-outline" id="close-session-view">Back to list</button>
+        <div class="session-view-header"><h3 id="session-view-title">Session</h3><button class="btn btn-secondary" id="close-session-view">Back to list</button></div>
+        <div class="transcript-box history-transcript" id="session-subtitles-box"></div>
       </div>
     </div>
   </dialog>
-
-  <footer class="footer">
-    <p>
-      Colours: <span class="chip semantic-negative">red = negative</span>
-      <span class="chip semantic-neutral">grey = neutral</span>
-      <span class="chip semantic-positive">green = positive</span>
-    </p>
-    <p>Subtitles are held in memory during the session and saved to
-    <code>transcriptions.db</code> (SQLite) only when you press Stop.</p>
-  </footer>
-
   <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>
