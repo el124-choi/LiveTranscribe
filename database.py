@@ -1,8 +1,7 @@
-"""SQLite persistence layer for LiveTranscribe subtitles.
+"""SQLite persistence layer for LiveTranscribe.
 
-Each transcribed segment is stored as a row with its raw text, the
-semantically highlighted HTML, and a creation timestamp. Rows can be queried
-incrementally (for the live UI polling) and deleted individually.
+Subtitles are only written here when a transcription session is stopped.
+While a session is active, subtitles live in memory (see app.py).
 """
 
 from __future__ import annotations
@@ -17,89 +16,64 @@ DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "transcriptio
 def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")  # better concurrency for reader/writer
+    conn.execute("PRAGMA journal_mode=WAL")
     return conn
 
 
 def init_db() -> None:
-    """Create the subtitles table if it does not already exist."""
     conn = get_connection()
     try:
         conn.execute(
             """
-            CREATE TABLE IF NOT EXISTS subtitles (
+            CREATE TABLE IF NOT EXISTS sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                raw_text TEXT NOT NULL,
-                highlighted_html TEXT NOT NULL,
-                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                started_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                ended_at DATETIME
             )
             """
         )
         conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_subtitles_created_at "
-            "ON subtitles(created_at DESC)"
+            """
+            CREATE TABLE IF NOT EXISTS subtitles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL,
+                raw_text TEXT NOT NULL,
+                highlighted_html TEXT NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (session_id) REFERENCES sessions(id)
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sessions_started_at "
+            "ON sessions(started_at DESC)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_subtitles_session_created "
+            "ON subtitles(session_id, created_at ASC)"
         )
         conn.commit()
     finally:
         conn.close()
 
 
-def add_subtitle(raw_text: str, highlighted_html: str) -> int:
-    """Insert a subtitle row and return its new id."""
+def create_session() -> int:
     conn = get_connection()
     try:
-        cur = conn.execute(
-            "INSERT INTO subtitles (raw_text, highlighted_html) VALUES (?, ?)",
-            (raw_text, highlighted_html),
-        )
+        cur = conn.execute("INSERT INTO sessions DEFAULT VALUES")
         conn.commit()
         return int(cur.lastrowid)
     finally:
         conn.close()
 
 
-def get_subtitles(since_id: int = 0, limit: int = 100) -> list[dict]:
-    """Return subtitles with id > since_id, newest first, capped at `limit`."""
-    conn = get_connection()
-    try:
-        rows = conn.execute(
-            """
-            SELECT id, raw_text, highlighted_html, created_at
-            FROM subtitles
-            WHERE id > ?
-            ORDER BY id DESC
-            LIMIT ?
-            """,
-            (since_id, limit),
-        ).fetchall()
-        return [dict(row) for row in rows]
-    finally:
-        conn.close()
-
-
-def get_subtitle(subtitle_id: int) -> Optional[dict]:
-    """Return a single subtitle by id, or None if it does not exist."""
-    conn = get_connection()
-    try:
-        row = conn.execute(
-            """
-            SELECT id, raw_text, highlighted_html, created_at
-            FROM subtitles
-            WHERE id = ?
-            """,
-            (subtitle_id,),
-        ).fetchone()
-        return dict(row) if row else None
-    finally:
-        conn.close()
-
-
-def delete_subtitle(subtitle_id: int) -> bool:
-    """Delete a single subtitle by id. Returns True if a row was removed."""
+def end_session(session_id: int) -> bool:
     conn = get_connection()
     try:
         cur = conn.execute(
-            "DELETE FROM subtitles WHERE id = ?", (subtitle_id,)
+            "UPDATE sessions SET ended_at = CURRENT_TIMESTAMP "
+            "WHERE id = ? AND ended_at IS NULL",
+            (session_id,),
         )
         conn.commit()
         return cur.rowcount > 0
@@ -107,12 +81,59 @@ def delete_subtitle(subtitle_id: int) -> bool:
         conn.close()
 
 
-def clear_subtitles() -> int:
-    """Delete all subtitles. Returns the number of rows removed."""
+def save_subtitles(session_id: int, subtitles: list[dict]) -> int:
+    """Persist an in-memory session's subtitles to the database."""
+    if not subtitles:
+        return 0
     conn = get_connection()
     try:
-        cur = conn.execute("DELETE FROM subtitles")
+        conn.executemany(
+            """
+            INSERT INTO subtitles (session_id, raw_text, highlighted_html)
+            VALUES (?, ?, ?)
+            """,
+            [(session_id, s["raw_text"], s["highlighted_html"]) for s in subtitles],
+        )
         conn.commit()
-        return cur.rowcount
+        return conn.total_changes
+    finally:
+        conn.close()
+
+
+def get_sessions(limit: int = 50) -> list[dict]:
+    """Return completed sessions, newest first, with subtitle counts."""
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT s.id, s.started_at, s.ended_at,
+                   (SELECT COUNT(*) FROM subtitles WHERE subtitles.session_id = s.id)
+                       AS subtitle_count
+            FROM sessions s
+            WHERE s.ended_at IS NOT NULL
+            ORDER BY s.started_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def get_session_subtitles(session_id: int) -> list[dict]:
+    """Return all subtitles for a completed session, oldest first."""
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, raw_text, highlighted_html, created_at
+            FROM subtitles
+            WHERE session_id = ?
+            ORDER BY created_at ASC
+            """,
+            (session_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
     finally:
         conn.close()

@@ -2,11 +2,11 @@
 
 A Flask web app that:
   * records microphone audio in a background thread,
-  * transcribes it with Whisper (base.en),
-  * runs each word through a local lightweight semantic analyser that colours
-    words red (negative), grey (neutral) or green (positive),
-  * persists every subtitle to a local SQLite database,
-  * serves a UI to watch live subtitles and delete saved ones.
+  * transcribes it with Whisper (via faster-whisper when available),
+  * streams each transcribed chunk to the UI immediately as it arrives,
+  * holds subtitles in memory during the session and only writes them to
+    SQLite when the user presses Stop,
+  * serves a UI to watch live subtitles and browse previous sessions.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from datetime import datetime, timezone
 
 from flask import Flask, render_template, request, jsonify
 
@@ -21,7 +22,6 @@ import numpy as np
 import pyaudio
 
 try:
-    # faster-whisper (CTranslate2) is much faster than openai-whisper on CPU
     from faster_whisper import WhisperModel  # type: ignore
 
     _WHISPER_BACKEND = "faster-whisper"
@@ -31,11 +31,12 @@ except Exception:  # pragma: no cover - fallback if faster-whisper missing
     _WHISPER_BACKEND = "whisper"
 
 from database import (
-    add_subtitle,
-    clear_subtitles,
-    delete_subtitle,
-    get_subtitles,
     init_db,
+    create_session,
+    end_session,
+    save_subtitles,
+    get_sessions,
+    get_session_subtitles,
 )
 from semantic import highlight_html
 
@@ -51,7 +52,8 @@ CHUNK = 1024
 RATE = 16000
 FORMAT = pyaudio.paInt16
 CHANNELS = 1
-TRANSCRIPTION_INTERVAL = 1.0  # seconds of audio per transcription pass (lower = lower latency)
+TRANSCRIPTION_INTERVAL = 1.0  # seconds of audio per transcription pass
+WHISPER_MODEL_SIZE = "base.en"  # use "tiny.en" / "distil-large-v3" for speed/accuracy trade-off
 
 # --------------------------------------------------------------------------- #
 # Shared state
@@ -60,10 +62,12 @@ whisper_model = None
 audio_buffer = bytearray()
 buffer_lock = threading.Lock()
 
-# Whisper configuration
-WHISPER_MODEL_SIZE = "base.en"  # use "tiny.en" for lower latency / lower accuracy
+# In-memory session state (NOT persisted until Stop is pressed)
+current_session_id: int | None = None
+live_subtitles: list[dict] = []
+live_lock = threading.Lock()
+subtitle_counter = 0
 
-is_running = False
 stop_event: threading.Event | None = None
 worker_thread: threading.Thread | None = None
 recorder_thread: threading.Thread | None = None
@@ -77,27 +81,13 @@ def _load_whisper() -> None:
     if whisper_model is None:
         logger.info("Loading Whisper model (%s, backend=%s) ...", WHISPER_MODEL_SIZE, _WHISPER_BACKEND)
         if _WHISPER_BACKEND == "faster-whisper":
-            # int8 compute type = faster CPU inference with minimal accuracy loss
             whisper_model = WhisperModel(WHISPER_MODEL_SIZE, compute_type="int8")
         else:
             whisper_model = whisper.load_model(WHISPER_MODEL_SIZE)
         logger.info("Whisper model loaded.")
 
 
-def _transcribe_audio(audio_np: np.ndarray) -> str:
-    """Transcribe audio and return the text. Backend-agnostic."""
-    if _WHISPER_BACKEND == "faster-whisper":
-        segments, _info = whisper_model.transcribe(
-            audio_np, beam_size=1, vad_filter=True
-        )
-        return "".join(segment.text for segment in segments).strip()
-
-    transcription = whisper_model.transcribe(audio_np, fp16=False, beam_size=1)
-    return transcription["text"].strip()
-
-
 def _record_audio() -> None:
-    """Continuously push microphone chunks into the shared audio buffer."""
     global audio_buffer
     p = pyaudio.PyAudio()
     stream = p.open(
@@ -113,7 +103,7 @@ def _record_audio() -> None:
             try:
                 data = stream.read(CHUNK, exception_on_overflow=False)
             except OSError:
-                break  # stream closed / device unavailable
+                break
             with buffer_lock:
                 audio_buffer.extend(data)
     finally:
@@ -123,14 +113,22 @@ def _record_audio() -> None:
         logger.info("Audio stream stopped.")
 
 
+def _transcribe_audio(audio_np: np.ndarray) -> str:
+    if _WHISPER_BACKEND == "faster-whisper":
+        segments, _info = whisper_model.transcribe(audio_np, beam_size=1, vad_filter=True)
+        return "".join(segment.text for segment in segments).strip()
+
+    transcription = whisper_model.transcribe(audio_np, fp16=False, beam_size=1)
+    return transcription["text"].strip()
+
+
 def _transcription_worker() -> None:
-    """Grab audio chunks, transcribe them, analyse semantics, persist to DB."""
-    global audio_buffer, is_running
+    """Transcribe audio chunks and append each result to the live session list."""
+    global live_subtitles, subtitle_counter
     _load_whisper()
     logger.info("Transcription worker started.")
     try:
         while stop_event is not None and not stop_event.is_set():
-            # Wait for the next transcription interval or a stop signal.
             if stop_event.wait(TRANSCRIPTION_INTERVAL):
                 break
 
@@ -138,64 +136,97 @@ def _transcription_worker() -> None:
                 if len(audio_buffer) == 0:
                     continue
                 raw_bytes = bytes(audio_buffer)
-                audio_buffer.clear()  # critical: don't re-transcribe old audio
+                audio_buffer.clear()
 
             audio_np = (
                 np.frombuffer(raw_bytes, dtype=np.int16).astype(np.float32) / 32768.0
             )
-            if len(audio_np) < RATE * 0.5:  # need at least 0.5s of audio
+            if len(audio_np) < RATE * 0.5:
                 continue
 
             try:
                 text = _transcribe_audio(audio_np)
-            except Exception as exc:  # pragma: no cover - runtime audio issues
+            except Exception as exc:
                 logger.error("Transcription error: %s", exc)
                 continue
 
             if text:
                 html = highlight_html(text)
-                add_subtitle(text, html)
-                logger.info("Transcribed (%d chars): %s", len(text), text)
+                entry = {
+                    "id": f"live-{subtitle_counter}",
+                    "raw_text": text,
+                    "highlighted_html": html,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                }
+                with live_lock:
+                    subtitle_counter += 1
+                    live_subtitles.append(entry)
+                logger.info("Streamed subtitle (%d chars): %s", len(text), text)
     finally:
-        is_running = False
         logger.info("Transcription worker stopped.")
 
 
 # --------------------------------------------------------------------------- #
-# Lifecycle control
+# Session lifecycle
 # --------------------------------------------------------------------------- #
-def start_transcription() -> bool:
-    """Start the recorder + transcription worker threads. Idempotent."""
-    global is_running, stop_event, worker_thread, recorder_thread, audio_buffer
+def start_session() -> dict:
+    """Begin a new transcription session. Clears any previous in-memory subtitles."""
+    global current_session_id, live_subtitles, subtitle_counter, stop_event
+    global worker_thread, recorder_thread, audio_buffer
 
-    if is_running:
-        return False
+    if current_session_id is not None:
+        return {"started": False, "running": True, "session_id": current_session_id}
 
-    # Fresh state for this run.
+    # Fresh in-memory state for this session
     stop_event = threading.Event()
-    is_running = True
+    live_subtitles = []
+    subtitle_counter = 0
     audio_buffer = bytearray()
+
+    # Persist an empty session row so we have an id to attach subtitles to on stop
+    current_session_id = create_session()
 
     worker_thread = threading.Thread(target=_transcription_worker, daemon=True)
     recorder_thread = threading.Thread(target=_record_audio, daemon=True)
     worker_thread.start()
     recorder_thread.start()
-    return True
+    return {"started": True, "running": True, "session_id": current_session_id}
 
 
-def stop_transcription() -> bool:
-    """Signal the background threads to stop. Returns True if something was running."""
-    global is_running
-    if not is_running:
-        return False
+def stop_session() -> dict:
+    """Stop transcription, persist subtitles to SQLite, and close the session."""
+    global current_session_id, stop_event, live_subtitles
+
+    if current_session_id is None:
+        return {"stopped": False, "running": False, "session_id": None}
+
     if stop_event is not None:
         stop_event.set()
-    is_running = False
-    return True
+
+    saved = 0
+    with live_lock:
+        subtitles_to_save = list(live_subtitles)
+        live_subtitles = []
+
+    if subtitles_to_save:
+        saved = save_subtitles(current_session_id, subtitles_to_save)
+
+    ended = end_session(current_session_id) if current_session_id else False
+    session_id = current_session_id
+    current_session_id = None
+
+    return {"stopped": True, "running": False, "session_id": session_id, "saved": saved}
 
 
-def transcription_status() -> dict:
-    return {"running": is_running}
+def session_status() -> dict:
+    with live_lock:
+        subs = list(live_subtitles)
+    return {
+        "running": current_session_id is not None,
+        "session_id": current_session_id,
+        "subtitles": subs,
+        "count": len(subs),
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -206,42 +237,29 @@ def index():
     return render_template("index.html")
 
 
-@app.route("/api/status", methods=["GET"])
-def api_status():
-    return jsonify(transcription_status())
+@app.route("/api/session/status", methods=["GET"])
+def api_session_status():
+    return jsonify(session_status())
 
 
-@app.route("/api/transcribe/start", methods=["POST"])
+@app.route("/api/session/start", methods=["POST"])
 def api_start():
-    started = start_transcription()
-    return jsonify({"started": started, "running": is_running})
+    return jsonify(start_session())
 
 
-@app.route("/api/transcribe/stop", methods=["POST"])
+@app.route("/api/session/stop", methods=["POST"])
 def api_stop():
-    stopped = stop_transcription()
-    return jsonify({"stopped": stopped, "running": is_running})
+    return jsonify(stop_session())
 
 
-@app.route("/api/transcriptions", methods=["GET"])
-def api_transcriptions():
-    """Poll for subtitles newer than `since` (id-based cursor)."""
-    since_id = request.args.get("since", 0, type=int)
-    limit = min(request.args.get("limit", 100, type=int), 500)
-    rows = get_subtitles(since_id=since_id, limit=limit)
-    return jsonify({"transcriptions": rows, "count": len(rows)})
+@app.route("/api/sessions", methods=["GET"])
+def api_sessions():
+    return jsonify({"sessions": get_sessions()})
 
 
-@app.route("/api/transcriptions/<int:subtitle_id>", methods=["DELETE"])
-def api_delete_subtitle(subtitle_id: int):
-    deleted = delete_subtitle(subtitle_id)
-    return jsonify({"deleted": deleted, "id": subtitle_id})
-
-
-@app.route("/api/transcriptions", methods=["DELETE"])
-def api_clear_subtitles():
-    removed = clear_subtitles()
-    return jsonify({"cleared": removed})
+@app.route("/api/sessions/<int:session_id>/subtitles", methods=["GET"])
+def api_session_subtitles(session_id: int):
+    return jsonify({"subtitles": get_session_subtitles(session_id)})
 
 
 # --------------------------------------------------------------------------- #
@@ -249,6 +267,4 @@ def api_clear_subtitles():
 # --------------------------------------------------------------------------- #
 if __name__ == "__main__":
     init_db()
-    # threaded=True lets the polling UI keep working while the worker thread runs.
-    # use_reloader=False avoids starting the background transcription twice.
     app.run(host="127.0.0.1", port=5000, debug=True, threaded=True, use_reloader=False)
