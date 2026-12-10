@@ -94,10 +94,14 @@
       const data = await fetchJson("/api/session/status");
       setStatus(!!data.running);
       if (data.running) {
-        // Stream new live subtitles as they arrive
+        // Stream new live subtitles as they arrive; always keep the latest
+        // transcription in view.
         const subs = data.subtitles || [];
         if (subs.length && lastLiveId !== subs[subs.length - 1]?.id) {
           renderLiveBox(subs);
+        } else if (subs.length) {
+          // No new chunks, but ensure the live box is still at the bottom
+          scrollToBottom(LIVE_BOX);
         }
       }
     } catch (err) {
